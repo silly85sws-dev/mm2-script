@@ -1,45 +1,48 @@
--- == MM2 Auto (Fixed Roles & Coins) ==
+-- == MM2 Ultimate Auto (Real Data) ==
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
+local Workspace = game:GetService("Workspace")
 
 local PREFIX = "aret"
 local HITBOX_SIZE = 999
-local COIN_LIMIT = 50 -- الحد الأقصى للعملات
+local COIN_LIMIT = 50 
 
 local isMurderer = false
 local expandedPlayers = {}
-local roundStartTime = 0
-local isInGame = false
 local currentCoins = 0
-local lastResetTime = 0
+local isInGame = false
 
--- === 1. دالة البحث عن السكين (في اليد أو الحقيبة فقط) ===
+-- === 1. كشف القاتل (بناءً على الصورة Knife في الواجهة) ===
 local function checkIfMurderer()
     local char = LocalPlayer.Character
     if not char then return false end
+    if char:FindFirstChild("Knife") or char:FindFirstChild("EliteKnife") then return true end
     
-    -- البحث في يد اللاعب
-    if char:FindFirstChild("Knife") then return true end
-    
-    -- البحث في الحقيبة (أحياناً تظهر هناك)
-    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-    if backpack and backpack:FindFirstChild("Knife") then return true end
-    
+    local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if playerGui then
+        -- البحث عن أيقونة السكين في الشاشة
+        local knifeIcon = playerGui:FindFirstChild("Knife", true)
+        if knifeIcon and knifeIcon.Visible then return true end
+    end
     return false
 end
 
--- === 2. دالة حساب العملات (من الواجهة فقط) ===
+-- === 2. كشف العملات (بناءً على واجهة Coins و HotItems) ===
 local function getCoins()
     local count = 0
     local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
     if playerGui then
         local bpUI = playerGui:FindFirstChild("BackpackUI")
         if bpUI then 
-            -- نحسب العناصر التي بداخل الحقيبة
-            for _, child in ipairs(bpUI:GetChildren()) do
-                if child:IsA("Frame") or child:IsA("ImageLabel") then
-                    count = count + 1
-                end
+            -- البحث عن مجلد Coins
+            local coinsFrame = bpUI:FindFirstChild("Coins", true)
+            if coinsFrame then
+                count = count + #coinsFrame:GetChildren()
+            end
+            -- البحث عن مجلد HotItems
+            local hotItems = bpUI:FindFirstChild("HotItems", true)
+            if hotItems then
+                count = count + #hotItems:GetChildren()
             end
         end
     end
@@ -75,7 +78,7 @@ end
 
 -- === 4. إعادة تعيين الشخصية ===
 local function forceReset()
-    print("[MM2] جاري إعادة التعيين...")
+    print("[MM2] إعادة تعيين (Reset)...")
     local char = LocalPlayer.Character
     if char then
         local humanoid = char:FindFirstChildOfClass("Humanoid")
@@ -83,14 +86,13 @@ local function forceReset()
     end
 end
 
--- === 5. التحقق من اللعب (هل نحن في اللعبة أم في التصويت؟) ===
+-- === 5. التحقق من اللعب ===
 local function checkIsInGame()
     local char = LocalPlayer.Character
     if not char then return false end
     local humanoid = char:FindFirstChildOfClass("Humanoid")
     if not humanoid or humanoid.Health <= 0 then return false end
     
-    -- إذا كانت واجهة التصويت موجودة، نحن لسنا في اللعب
     local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
     if playerGui then
         if playerGui:FindFirstChild("SpectateGUI") or playerGui:FindFirstChild("VotingGUI") then
@@ -103,14 +105,12 @@ end
 -- === 6. الحلقة الرئيسية ===
 task.spawn(function()
     while true do
-        task.wait(0.2) -- فحص سريع
+        task.wait(0.2)
         
         local currentlyInGame = checkIsInGame()
         
-        -- إذا كنا في اللوبي أو التصويت
         if not currentlyInGame then
             if isInGame then
-                -- تنظيف كل شيء عند الخروج
                 isInGame = false
                 isMurderer = false
                 currentCoins = 0
@@ -118,16 +118,13 @@ task.spawn(function()
                 expandedPlayers = {}
             end
         else
-            -- نحن داخل اللعبة
             if not isInGame then
-                -- دخلنا راوند جديد
                 isInGame = true
-                roundStartTime = tick()
                 isMurderer = false
                 currentCoins = 0
             end
             
-            -- فحص إذا كنا القاتل
+            -- تحديث دور القاتل
             local amIMurderer = checkIfMurderer()
             
             if amIMurderer and not isMurderer then
@@ -137,7 +134,6 @@ task.spawn(function()
                     if plr ~= LocalPlayer then applyHitbox(plr) end
                 end
             elseif isMurderer and amIMurderer then
-                -- الحفاظ على الهيت بوكس
                 for _, plr in ipairs(Players:GetPlayers()) do
                     if plr ~= LocalPlayer and not (plr.Name:sub(1, #PREFIX):lower() == PREFIX:lower()) then
                         if not expandedPlayers[plr] then applyHitbox(plr) end
@@ -148,20 +144,10 @@ task.spawn(function()
             -- تحديث عدد العملات
             currentCoins = getCoins()
             
-            -- إذا لم نكن القاتل والعداد وصل للحد الأقصى
+            -- إعادة التعيين إذا امتلأت الحقيبة
             if not isMurderer and currentCoins >= COIN_LIMIT then
-                if (tick() - lastResetTime) > 3 then 
-                    print("[MM2] تم جمع " .. currentCoins .. " عملة! إعادة تعيين...")
-                    forceReset()
-                    lastResetTime = tick()
-                    roundStartTime = tick()
-                end
-            end
-            
-            -- حل احتياطي إذا لم تكتشف العملات (3 دقائق و 30 ثانية)
-            if not isMurderer and (tick() - roundStartTime) > 210 then 
+                print("[MM2] تم جمع " .. currentCoins .. " عملة! إعادة تعيين...")
                 forceReset()
-                roundStartTime = tick()
             end
         end
     end
@@ -189,7 +175,7 @@ corner.Parent = Frame
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, 0, 0, 30)
 title.BackgroundTransparency = 1
-title.Text = "🔪 MM2 Auto (Clean)"
+title.Text = "🔪 MM2 Auto (Real)"
 title.TextColor3 = Color3.fromRGB(255, 255, 255)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 14
@@ -253,4 +239,4 @@ task.spawn(function()
     end
 end)
 
-print("[MM2] جاهز!")
+print("[MM2] جاهز! (تم تحسين الكود بناءً على الواجهة الحقيقية)")
