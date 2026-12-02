@@ -1,18 +1,21 @@
--- == Murder Mystery 2 - النسخة التلقائية 100% ==
+-- == Murder Mystery 2 - النسخة الذكية (تلقائية 100%) ==
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 
 -- === الإعدادات ===
-local PREFIX = "aret"       -- البادئة التي لا نريد قتل أصحابها
+local PREFIX = "aret"       -- استثناء الأسماء التي تبدأ بـ aret
 local HITBOX_SIZE = 999     -- حجم الهيت بوكس
-local BAG_FULL_THRESHOLD = 40 -- (جعلتها 40 لضمان الأمان، لأنك قلت أنها تمتلئ أحياناً عند 40)
+local COIN_LIMIT = 50       -- عدد العملات الذي إذا وصلته يتم إعادة التعيين (غيرها لـ 40 إذا تريد)
 
 local isMurderer = false
 local expandedPlayers = {}
 local gui = nil
-local currentBagCount = 0
 
--- === دالة كشف الدور الخارقة (تفتش في كل مكان) ===
+-- متغيرات العملات
+local startCoins = 0
+local currentCoins = 0
+
+-- === 1. دالة كشف الدور (تفحص كل شيء) ===
 local function getRole(plr)
     local char = plr.Character
     if not char then return "Loading..." end
@@ -20,10 +23,11 @@ local function getRole(plr)
     local backpack = plr:FindFirstChildOfClass("Backpack")
     local playerGui = plr:FindFirstChildOfClass("PlayerGui")
     
-    -- دالة بحث متعمقة
+    -- دالة تبحث عن الأداة في كل مكان
     local function hasItem(itemName)
         if char:FindFirstChild(itemName) then return true end
         if backpack and backpack:FindFirstChild(itemName) then return true end
+        -- البحث المتعمق في الواجهة
         if playerGui and playerGui:FindFirstChild(itemName, true) then return true end
         return false
     end
@@ -33,25 +37,21 @@ local function getRole(plr)
     return "Innocent"
 end
 
--- === دالة عد العناصر (تفتش في واجهة اللعبة) ===
-local function getBagCount()
-    local count = 0
-    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-    if backpack then count = count + #backpack:GetChildren() end
-    
-    -- البحث في واجهة اللعبة عن مجلد الجرد
-    local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if playerGui then
-        local inv = playerGui:FindFirstChild("Inventory", true)
-        if inv then count = count + #inv:GetChildren() end
+-- === 2. دالة حساب العملات ===
+local function getCoins()
+    local leaderstats = LocalPlayer:FindFirstChild("leaderstats")
+    if leaderstats then
+        -- في MM2 العملة غالباً تسمى Coins أو Money
+        local coins = leaderstats:FindFirstChild("Coins") or leaderstats:FindFirstChild("Money")
+        if coins then return coins.Value end
     end
-    return count
+    return nil
 end
 
--- === توسيع الهيت بوكس ===
+-- === 3. توسيع الهيت بوكس ===
 local function applyHitbox(plr)
     if plr == LocalPlayer then return end
-    if plr.Name:sub(1, #PREFIX):lower() == PREFIX:lower() then return end -- استثناء بادئة aret
+    if plr.Name:sub(1, #PREFIX):lower() == PREFIX:lower() then return end
     local char = plr.Character
     if not char then return end
     local hrp = char:FindFirstChild("HumanoidRootPart")
@@ -75,9 +75,9 @@ local function resetHitbox(plr)
     end
 end
 
--- === إعادة تعيين الشخصية (تلقائي) ===
+-- === 4. إعادة تعيين الشخصية ===
 local function forceReset()
-    print("[MM2] الحقيبة ممتلئة! جاري إعادة التعيين تلقائياً...")
+    print("[MM2] وصلت للحد المطلوب! جاري إعادة التعيين...")
     local char = LocalPlayer.Character
     if char then
         local humanoid = char:FindFirstChildOfClass("Humanoid")
@@ -87,26 +87,36 @@ local function forceReset()
     LocalPlayer:LoadCharacter()
 end
 
--- === الحلقة الرئيسية (تعمل في الخلفية دائماً) ===
+-- === 5. الحلقة الرئيسية ===
 local function mainLoop()
     task.spawn(function()
         while true do
-            task.wait(0.2) -- فحص سريع جداً
+            task.wait(0.2) -- فحص سريع
             
-            currentBagCount = getBagCount()
+            -- تحديث العملات
+            local coinsValue = getCoins()
+            if coinsValue then
+                currentCoins = coinsValue
+            end
+            
+            -- كشف الدور
             local currentRole = getRole(LocalPlayer)
             
-            -- التحقق من الدور
+            -- إذا تغير الدور إلى Murderer
             if currentRole == "Murderer" and not isMurderer then
                 isMurderer = true
                 print("[MM2] أنت القاتل الآن!")
+            -- إذا تغير الدور من Murderer إلى شيء آخر (بداية راوند جديد)
             elseif currentRole ~= "Murderer" and isMurderer then
                 isMurderer = false
                 for plr in pairs(expandedPlayers) do resetHitbox(plr) end
                 expandedPlayers = {}
+                -- حفظ رصيد العملات عند بداية الراوند الجديد
+                startCoins = currentCoins 
+                print("[MM2] بداية راوند جديد. رصيد البداية:", startCoins)
             end
 
-            -- إذا كنت القاتل، طبق الهيت بوكس على الجميع
+            -- إذا كنت القاتل، قم بتوسيع الهيت بوكس للجميع
             if isMurderer then
                 for _, plr in ipairs(Players:GetPlayers()) do
                     if plr ~= LocalPlayer and not (plr.Name:sub(1, #PREFIX):lower() == PREFIX:lower()) then
@@ -115,15 +125,19 @@ local function mainLoop()
                 end
             end
             
-            -- إذا لم تكن القاتل، وقامت الحقيبة بالامتلاء، أعد التعيين
-            if not isMurderer and currentBagCount >= BAG_FULL_THRESHOLD then
-                forceReset()
+            -- حساب الفرق في العملات
+            if not isMurderer and startCoins > 0 and currentCoins > 0 then
+                local collected = currentCoins - startCoins
+                if collected >= COIN_LIMIT then
+                    forceReset()
+                    startCoins = currentCoins -- تصفير العداد لتفادي القتل المتكرر
+                end
             end
         end
     end)
 end
 
--- === واجهة العرض فقط (بدون أزرار) ===
+-- === 6. الواجهة (للعرض فقط) ===
 local function createGui()
     local ScreenGui = Instance.new("ScreenGui")
     ScreenGui.Name = "MM2_Auto"
@@ -131,7 +145,7 @@ local function createGui()
     ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
     local Frame = Instance.new("Frame")
-    Frame.Size = UDim2.new(0, 220, 0, 100)
+    Frame.Size = UDim2.new(0, 220, 0, 110)
     Frame.Position = UDim2.new(0, 20, 0.3, 0)
     Frame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
     Frame.BorderSizePixel = 0
@@ -146,7 +160,7 @@ local function createGui()
     local title = Instance.new("TextLabel")
     title.Size = UDim2.new(1, 0, 0, 30)
     title.BackgroundTransparency = 1
-    title.Text = "🔪 MM2 Auto"
+    title.Text = "🔪 MM2 Smart Auto"
     title.TextColor3 = Color3.fromRGB(255, 255, 255)
     title.Font = Enum.Font.GothamBold
     title.TextSize = 14
@@ -162,15 +176,25 @@ local function createGui()
     roleLabel.TextSize = 13
     roleLabel.Parent = Frame
 
-    local bagLabel = Instance.new("TextLabel")
-    bagLabel.Size = UDim2.new(1, 0, 0, 25)
-    bagLabel.Position = UDim2.new(0, 0, 0, 55)
-    bagLabel.BackgroundTransparency = 1
-    bagLabel.Text = "العناصر: 0"
-    bagLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
-    bagLabel.Font = Enum.Font.Gotham
-    bagLabel.TextSize = 13
-    bagLabel.Parent = Frame
+    local coinLabel = Instance.new("TextLabel")
+    coinLabel.Size = UDim2.new(1, 0, 0, 25)
+    coinLabel.Position = UDim2.new(0, 0, 0, 55)
+    coinLabel.BackgroundTransparency = 1
+    coinLabel.Text = "العملات: 0"
+    coinLabel.TextColor3 = Color3.fromRGB(255, 215, 0)
+    coinLabel.Font = Enum.Font.Gotham
+    coinLabel.TextSize = 13
+    coinLabel.Parent = Frame
+
+    local statusLabel = Instance.new("TextLabel")
+    statusLabel.Size = UDim2.new(1, 0, 0, 25)
+    statusLabel.Position = UDim2.new(0, 0, 0, 80)
+    statusLabel.BackgroundTransparency = 1
+    statusLabel.Text = "الحالة: ينتظر الراوند..."
+    statusLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+    statusLabel.Font = Enum.Font.Gotham
+    statusLabel.TextSize = 12
+    statusLabel.Parent = Frame
 
     task.spawn(function()
         while gui and gui.Parent do
@@ -178,7 +202,18 @@ local function createGui()
             local role = getRole(LocalPlayer)
             roleLabel.Text = "الدور: " .. role
             roleLabel.TextColor3 = role == "Murderer" and Color3.fromRGB(255, 80, 80) or Color3.fromRGB(100, 255, 100)
-            bagLabel.Text = "العناصر: " .. currentBagCount
+            
+            coinLabel.Text = "العملات: " .. currentCoins
+            
+            if isMurderer then
+                statusLabel.Text = "الحالة: قاتل (Hitbox ON)"
+                statusLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
+            else
+                local collected = currentCoins - startCoins
+                if collected < 0 then collected = 0 end
+                statusLabel.Text = "تم جمع: " .. collected .. " / " .. COIN_LIMIT
+                statusLabel.TextColor3 = Color3.fromRGB(255, 215, 0)
+            end
         end
     end)
 
@@ -186,7 +221,8 @@ local function createGui()
 end
 
 -- === التشغيل ===
-print("[MM2] بدء التشغيل التلقائي...")
+print("[MM2] بدء التشغيل...")
 gui = createGui()
+startCoins = getCoins() or 0
 mainLoop()
 print("[MM2] جاهز!")
