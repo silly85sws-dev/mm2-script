@@ -1,71 +1,52 @@
--- == MM2 Auto (Coins Reset) ==
+-- == MM2 Auto (Fixed Roles & Coins) ==
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 
 local PREFIX = "aret"
 local HITBOX_SIZE = 999
-local BAG_LIMIT = 50 -- الحد الأقصى للعملات (غيرها لـ 40 إذا تريد)
+local COIN_LIMIT = 50 -- الحد الأقصى للعملات
 
 local isMurderer = false
 local expandedPlayers = {}
 local roundStartTime = 0
 local isInGame = false
-local currentBagCount = 0
+local currentCoins = 0
 local lastResetTime = 0
 
--- === دالة البحث عن السكين ===
+-- === 1. دالة البحث عن السكين (في اليد أو الحقيبة فقط) ===
 local function checkIfMurderer()
     local char = LocalPlayer.Character
     if not char then return false end
+    
+    -- البحث في يد اللاعب
     if char:FindFirstChild("Knife") then return true end
     
+    -- البحث في الحقيبة (أحياناً تظهر هناك)
     local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
     if backpack and backpack:FindFirstChild("Knife") then return true end
     
-    local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if playerGui then
-        local bpUI = playerGui:FindFirstChild("BackpackUI")
-        if bpUI and bpUI:FindFirstChild("Knife", true) then return true end
-        if playerGui:FindFirstChild("Knife", true) then return true end
-    end
     return false
 end
 
--- === دالة حساب العملات (تفتش في كل مكان) ===
-local function getBagCount()
+-- === 2. دالة حساب العملات (من الواجهة فقط) ===
+local function getCoins()
     local count = 0
-    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-    
-    -- 1. إذا كانت العملات تظهر كأدوات في الحقيبة (نادراً)
-    if backpack then 
-        for _, item in ipairs(backpack:GetChildren()) do
-            -- نتجاهل أدوات اللعب Toys، ونحسب فقط العملات (Coins)
-            if item.Name:lower():find("coin") or item.Name:lower():find("money") or item.Name:lower():find("cash") then
-                count = count + 1
-            end
-        end
-    end
-    
-    -- 2. إذا كانت العملات عبارة عن مجلد في الواجهة (شائع جداً)
     local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
     if playerGui then
         local bpUI = playerGui:FindFirstChild("BackpackUI")
         if bpUI then 
-            -- نحسب العناصر التي بداخل مجلد الحقيبة
-            local items = 0
+            -- نحسب العناصر التي بداخل الحقيبة
             for _, child in ipairs(bpUI:GetChildren()) do
                 if child:IsA("Frame") or child:IsA("ImageLabel") then
-                    items = items + 1
+                    count = count + 1
                 end
             end
-            count = count + items
         end
     end
-    
     return count
 end
 
--- === تطبيق الهيت بوكس ===
+-- === 3. تطبيق الهيت بوكس ===
 local function applyHitbox(plr)
     if plr == LocalPlayer then return end
     if plr.Name:sub(1, #PREFIX):lower() == PREFIX:lower() then return end
@@ -92,9 +73,9 @@ local function resetHitbox(plr)
     end
 end
 
--- === إعادة تعيين الشخصية ===
+-- === 4. إعادة تعيين الشخصية ===
 local function forceReset()
-    print("[MM2] تم الوصول للحد الأقصى من العملات! إعادة تعيين...")
+    print("[MM2] جاري إعادة التعيين...")
     local char = LocalPlayer.Character
     if char then
         local humanoid = char:FindFirstChildOfClass("Humanoid")
@@ -102,13 +83,14 @@ local function forceReset()
     end
 end
 
--- === التحقق من اللعب ===
+-- === 5. التحقق من اللعب (هل نحن في اللعبة أم في التصويت؟) ===
 local function checkIsInGame()
     local char = LocalPlayer.Character
     if not char then return false end
     local humanoid = char:FindFirstChildOfClass("Humanoid")
     if not humanoid or humanoid.Health <= 0 then return false end
     
+    -- إذا كانت واجهة التصويت موجودة، نحن لسنا في اللعب
     local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
     if playerGui then
         if playerGui:FindFirstChild("SpectateGUI") or playerGui:FindFirstChild("VotingGUI") then
@@ -118,37 +100,44 @@ local function checkIsInGame()
     return true
 end
 
--- === الحلقة الرئيسية ===
+-- === 6. الحلقة الرئيسية ===
 task.spawn(function()
     while true do
-        task.wait(0.5) -- فحص كل نصف ثانية
+        task.wait(0.2) -- فحص سريع
         
         local currentlyInGame = checkIsInGame()
         
+        -- إذا كنا في اللوبي أو التصويت
         if not currentlyInGame then
             if isInGame then
+                -- تنظيف كل شيء عند الخروج
                 isInGame = false
                 isMurderer = false
+                currentCoins = 0
                 for plr in pairs(expandedPlayers) do resetHitbox(plr) end
                 expandedPlayers = {}
-                currentBagCount = 0
             end
         else
+            -- نحن داخل اللعبة
             if not isInGame then
+                -- دخلنا راوند جديد
                 isInGame = true
                 roundStartTime = tick()
                 isMurderer = false
-                currentBagCount = 0
+                currentCoins = 0
             end
             
+            -- فحص إذا كنا القاتل
             local amIMurderer = checkIfMurderer()
             
             if amIMurderer and not isMurderer then
                 isMurderer = true
+                print("[MM2] أنت القاتل! تفعيل الهيت بوكس...")
                 for _, plr in ipairs(Players:GetPlayers()) do
                     if plr ~= LocalPlayer then applyHitbox(plr) end
                 end
             elseif isMurderer and amIMurderer then
+                -- الحفاظ على الهيت بوكس
                 for _, plr in ipairs(Players:GetPlayers()) do
                     if plr ~= LocalPlayer and not (plr.Name:sub(1, #PREFIX):lower() == PREFIX:lower()) then
                         if not expandedPlayers[plr] then applyHitbox(plr) end
@@ -157,20 +146,20 @@ task.spawn(function()
             end
             
             -- تحديث عدد العملات
-            currentBagCount = getBagCount()
+            currentCoins = getCoins()
             
             -- إذا لم نكن القاتل والعداد وصل للحد الأقصى
-            if not isMurderer and currentBagCount >= BAG_LIMIT then
-                if (tick() - lastResetTime) > 3 then -- نمنع القتل المتكرر
-                    print("[MM2] الحقيبة ممتلئة ("..currentBagCount..")! إعادة تعيين...")
+            if not isMurderer and currentCoins >= COIN_LIMIT then
+                if (tick() - lastResetTime) > 3 then 
+                    print("[MM2] تم جمع " .. currentCoins .. " عملة! إعادة تعيين...")
                     forceReset()
                     lastResetTime = tick()
                     roundStartTime = tick()
                 end
             end
             
-            -- حل احتياطي بالمؤقت (إذا لم يكتشف العملات)
-            if not isMurderer and (tick() - roundStartTime) > 240 then 
+            -- حل احتياطي إذا لم تكتشف العملات (3 دقائق و 30 ثانية)
+            if not isMurderer and (tick() - roundStartTime) > 210 then 
                 forceReset()
                 roundStartTime = tick()
             end
@@ -178,7 +167,7 @@ task.spawn(function()
     end
 end)
 
--- === الواجهة ===
+-- === 7. الواجهة ===
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "MM2_Auto"
 ScreenGui.ResetOnSpawn = false
@@ -200,7 +189,7 @@ corner.Parent = Frame
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, 0, 0, 30)
 title.BackgroundTransparency = 1
-title.Text = "🔪 MM2 Auto (Coins)"
+title.Text = "🔪 MM2 Auto (Clean)"
 title.TextColor3 = Color3.fromRGB(255, 255, 255)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 14
@@ -220,7 +209,7 @@ local bagLabel = Instance.new("TextLabel")
 bagLabel.Size = UDim2.new(1, 0, 0, 25)
 bagLabel.Position = UDim2.new(0, 0, 0, 55)
 bagLabel.BackgroundTransparency = 1
-bagLabel.Text = "العملات: 0 / " .. BAG_LIMIT
+bagLabel.Text = "العملات: 0 / " .. COIN_LIMIT
 bagLabel.TextColor3 = Color3.fromRGB(255, 215, 0)
 bagLabel.Font = Enum.Font.Gotham
 bagLabel.TextSize = 13
@@ -242,23 +231,26 @@ task.spawn(function()
         
         if not isInGame then
             roleLabel.Text = "الدور: --"
+            roleLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+            bagLabel.Text = "العملات: 0 / " .. COIN_LIMIT
             statusLabel.Text = "الحالة: لوبي / تصويت"
+            statusLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
         else
-            bagLabel.Text = "العملات: " .. currentBagCount .. " / " .. BAG_LIMIT
+            bagLabel.Text = "العملات: " .. currentCoins .. " / " .. COIN_LIMIT
             
             if isMurderer then
                 roleLabel.Text = "الدور: Murderer"
                 roleLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
-                statusLabel.Text = "قاتل (لن يتم إعادة التعيين)"
+                statusLabel.Text = "قاتل (Hitbox مفعل)"
                 statusLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
             else
                 roleLabel.Text = "الدور: Innocent / Sheriff"
                 roleLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
-                statusLabel.Text = "سيتم إعادة التعيين عند " .. BAG_LIMIT
+                statusLabel.Text = "سيتم إعادة التعيين عند " .. COIN_LIMIT
                 statusLabel.TextColor3 = Color3.fromRGB(255, 215, 0)
             end
         end
     end
 end)
 
-print("[MM2] جاهز! (نظام العملات مفعل)")
+print("[MM2] جاهز!")
