@@ -1,58 +1,40 @@
--- == Murder Mystery 2 - Ultimate Smart Auto ==
+-- == MM2 Ultimate Auto (Deep Scan) ==
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
-local Workspace = game:GetService("Workspace")
+local RunService = game:GetService("RunService")
 
--- === الإعدادات ===
 local PREFIX = "aret"
 local HITBOX_SIZE = 999
-local COIN_LIMIT = 40 -- عدد العملات الذي إذا وصلته يتم إعادة التعيين (40 أو 50)
-
 local isMurderer = false
 local expandedPlayers = {}
-local startCoins = 0
 
--- === 1. كشف الدور (بحث عميق) ===
-local function getRole(plr)
-    local char = plr.Character
-    if not char then return "None" end
+-- === دالة البحث عن السكين في كل مكان ===
+local function checkIfMurderer()
+    local char = LocalPlayer.Character
+    if not char then return false end
     
-    local backpack = plr:FindFirstChildOfClass("Backpack")
-    local playerGui = plr:FindFirstChildOfClass("PlayerGui")
+    -- 1. البحث في الشخصية (اليد)
+    if char:FindFirstChild("Knife") then return true end
     
-    -- بحث متعمق جداً (نفس طريقة السكريبت المشفر)
-    local function hasItem(itemName)
-        -- في الشخصية
-        if char:FindFirstChild(itemName) then return true end
-        -- في الحقيبة
-        if backpack and backpack:FindFirstChild(itemName) then return true end
-        -- في الواجهة (بشكل متعمق)
-        if playerGui then
-            local found = playerGui:FindFirstChild(itemName, true)
-            if found then return true end
-        end
-        -- في الـ Workspace (بعض السيرفرات تضعها هنا)
-        if Workspace:FindFirstChild(itemName) then return true end
-        
-        return false
+    -- 2. البحث في الحقيبة
+    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+    if backpack and backpack:FindFirstChild("Knife") then return true end
+    
+    -- 3. البحث في الواجهة (BackpackUI وغيرها)
+    local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if playerGui then
+        local bpUI = playerGui:FindFirstChild("BackpackUI")
+        if bpUI and bpUI:FindFirstChild("Knife", true) then return true end
+        if playerGui:FindFirstChild("Knife", true) then return true end
     end
     
-    if hasItem("Knife") then return "Murderer" end
-    if hasItem("Gun") or hasItem("Revolver") then return "Sheriff" end
-    return "Innocent"
+    -- 4. البحث في مساحة العمل (Workspace)
+    if workspace:FindFirstChild("Knife") then return true end
+    
+    return false
 end
 
--- === 2. كشف العملات (رصيد البداية) ===
-local function getCoins()
-    local leaderstats = LocalPlayer:FindFirstChild("leaderstats")
-    if leaderstats then
-        local coins = leaderstats:FindFirstChild("Coins") or leaderstats:FindFirstChild("Money")
-        if coins then return coins.Value end
-    end
-    return 0
-end
-
--- === 3. تطبيق الهيت بوكس ===
+-- === تطبيق الهيت بوكس ===
 local function applyHitbox(plr)
     if plr == LocalPlayer then return end
     if plr.Name:sub(1, #PREFIX):lower() == PREFIX:lower() then return end
@@ -79,9 +61,9 @@ local function resetHitbox(plr)
     end
 end
 
--- === 4. إعادة تعيين الشخصية ===
+-- === إعادة تعيين الشخصية ===
 local function forceReset()
-    print("[MM2] الحقيبة ممتلئة (" .. COIN_LIMIT .. ")! إعادة تعيين...")
+    print("[MM2] تم تنشيط إعادة التعيين!")
     local char = LocalPlayer.Character
     if char then
         local humanoid = char:FindFirstChildOfClass("Humanoid")
@@ -91,50 +73,50 @@ local function forceReset()
     LocalPlayer:LoadCharacter()
 end
 
--- === 5. الحلقة الرئيسية ===
+-- === الحلقة الرئيسية ===
+local startTime = tick()
 task.spawn(function()
     while true do
-        task.wait(0.1)
+        task.wait(0.2)
         
-        local currentRole = getRole(LocalPlayer)
-        local currentCoins = getCoins()
+        local amIMurderer = checkIfMurderer()
         
-        -- 1. إذا أصبحت القاتل
-        if currentRole == "Murderer" and not isMurderer then
+        -- إذا أصبحت القاتل
+        if amIMurderer and not isMurderer then
             isMurderer = true
-            print("[MM2] أنت القاتل الآن! تفعيل الهيت بوكس...")
+            startTime = tick() -- تصفير المؤقت
+            print("[MM2] أنت القاتل! تفعيل الهيت بوكس...")
             for _, plr in ipairs(Players:GetPlayers()) do
                 if plr ~= LocalPlayer then applyHitbox(plr) end
             end
-        -- 2. إذا انتهى دور القاتل (بداية راوند جديد)
-        elseif currentRole ~= "Murderer" and isMurderer then
-            isMurderer = false
-            for plr in pairs(expandedPlayers) do resetHitbox(plr) end
-            expandedPlayers = {}
-            startCoins = currentCoins -- حفظ رصيد بداية الراوند الجديد
-        end
-        
-        -- 3. الحفاظ على الهيت بوكس إذا كنت القاتل
-        if isMurderer then
+        -- إذا كنت القاتل بالفعل (الحفاظ على الهيت بوكس)
+        elseif isMurderer and amIMurderer then
             for _, plr in ipairs(Players:GetPlayers()) do
                 if plr ~= LocalPlayer and not (plr.Name:sub(1, #PREFIX):lower() == PREFIX:lower()) then
                     if not expandedPlayers[plr] then applyHitbox(plr) end
                 end
             end
+        -- إذا انتهى دور القاتل (راوند جديد)
+        elseif not amIMurderer and isMurderer then
+            isMurderer = false
+            for plr in pairs(expandedPlayers) do resetHitbox(plr) end
+            expandedPlayers = {}
+            startTime = tick()
         end
         
-        -- 4. فحص العملات (إذا لست القاتل)
+        -- إذا لم تكن القاتل، انتظر 4 دقائق ثم أعد التعيين كإجراء احتياطي (لأن الراوند ينتهي غالباً)
         if not isMurderer then
-            -- إذا كان الرصيد الحالي أكبر من البداية بـ 40 عملة
-            if currentCoins - startCoins >= COIN_LIMIT and startCoins > 0 then
+            local elapsed = tick() - startTime
+            -- إذا مرت 240 ثانية (4 دقائق) أو وصلت لعدد معين من العملات
+            if elapsed > 240 then 
                 forceReset()
-                startCoins = currentCoins
+                startTime = tick()
             end
         end
     end
 end)
 
--- === 6. الواجهة ===
+-- === الواجهة ===
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "MM2_Auto"
 ScreenGui.ResetOnSpawn = false
@@ -156,7 +138,7 @@ corner.Parent = Frame
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, 0, 0, 30)
 title.BackgroundTransparency = 1
-title.Text = "🔪 MM2 Auto (Deep)"
+title.Text = "🔪 MM2 Auto (Fixed)"
 title.TextColor3 = Color3.fromRGB(255, 255, 255)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 14
@@ -185,23 +167,22 @@ statusLabel.Parent = Frame
 task.spawn(function()
     while ScreenGui.Parent do
         task.wait(0.5)
-        local role = getRole(LocalPlayer)
-        local coins = getCoins()
+        local amIMurderer = checkIfMurderer()
         
-        roleLabel.Text = "الدور: " .. role
-        roleLabel.TextColor3 = role == "Murderer" and Color3.fromRGB(255, 80, 80) or Color3.fromRGB(100, 255, 100)
-        
-        if isMurderer then
+        if amIMurderer then
+            roleLabel.Text = "الدور: Murderer"
+            roleLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
             statusLabel.Text = "قاتل (Hitbox ON)"
             statusLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
         else
-            local collected = coins - startCoins
-            if collected < 0 then collected = 0 end
-            statusLabel.Text = "تم جمع: " .. collected .. " / " .. COIN_LIMIT
+            roleLabel.Text = "الدور: Innocent / Sheriff"
+            roleLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+            local elapsed = math.floor(tick() - startTime)
+            local remaining = math.max(0, 240 - elapsed)
+            statusLabel.Text = "أعد التعيين بعد: " .. remaining .. " ثانية"
             statusLabel.TextColor3 = Color3.fromRGB(255, 215, 0)
         end
     end
 end)
 
-print("[MM2] بدء التشغيل...")
-startCoins = getCoins()
+print("[MM2] جاهز!")
