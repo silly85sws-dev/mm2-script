@@ -1,73 +1,62 @@
--- == MM2 Ultimate Real Auto ==
+-- == MM2 Ultimate Brute Force (Fixed Prefix) ==
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local PREFIX = "aret"
+local PREFIX = "aret" -- البادئة المستثناة
 local HITBOX_SIZE = 999
-local COIN_LIMIT = 50 
+local COIN_LIMIT = 50
 
 local isMurderer = false
 local expandedPlayers = {}
 local currentCoins = 0
-local currentRoleText = ""
 
--- === 1. كشف القاتل (بناءً على قيمة Role) ===
+-- === 1. دالة التحقق من البادئة (محدثة) ===
+local function isPrefixExcluded(name)
+    local lowerName = string.lower(name)
+    local lowerPrefix = string.lower(PREFIX)
+    -- نتحقق إذا كانت أول 4 حروف من الاسم تطابق كلمة aret
+    return string.sub(lowerName, 1, #lowerPrefix) == lowerPrefix
+end
+
+-- === 2. كشف القاتل ===
 local function checkIfMurderer()
     local char = LocalPlayer.Character
     if not char then return false end
     
-    -- البحث المباشر عن السكين في اليد (كما كان يعمل سابقاً)
-    if char:FindFirstChild("Knife") or char:FindFirstChild("EliteKnife") then return true end
+    if char:FindFirstChild("Knife") or char:FindFirstChild("KnifeTool") or char:FindFirstChild("EliteKnife") then return true end
     
-    -- البحث في الواجهة عن كلمة Role
-    local roleLabel = PlayerGui:FindFirstChild("Role", true)
-    if roleLabel and roleLabel:IsA("TextLabel") then
-        currentRoleText = roleLabel.Text
-        -- إذا كان النص يحتوي على رقم معين يدل على القاتل (غالباً لا يكون 8 أو 10)
-        -- لكن لضمان الدقة، السكين في اليد هو الفيصل
+    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+    if backpack and (backpack:FindFirstChild("Knife") or backpack:FindFirstChild("KnifeTool")) then 
+        return true 
     end
+    
+    local knifeImage = PlayerGui:FindFirstChild("KnifeIcon", true)
+    if knifeImage and knifeImage.Visible then return true end
     
     return false
 end
 
--- === 2. كشف العملات (بناءً على TextLabel Coins) ===
+-- === 3. كشف العملات ===
 local function getCoins()
     local coinsLabel = PlayerGui:FindFirstChild("Coins", true)
     if coinsLabel and coinsLabel:IsA("TextLabel") then
-        -- تحويل النص إلى رقم
-        local num = tonumber(coinsLabel.Text)
+        local numText = string.gsub(coinsLabel.Text, "[^%d]", "")
+        local num = tonumber(numText)
         if num then return num end
     end
     return 0
 end
 
--- === 3. التحقق من بداية الراوند (Survived) ===
-local function checkIsInGame()
-    local char = LocalPlayer.Character
-    if not char then return false end
-    local humanoid = char:FindFirstChildOfClass("Humanoid")
-    if not humanoid or humanoid.Health <= 0 then return false end
-    
-    -- البحث عن واجهة التصويت
-    if PlayerGui:FindFirstChild("SpectateGUI") or PlayerGui:FindFirstChild("VotingGUI") then
-        return false
-    end
-    
-    -- البحث عن مؤقت "Survived" لكي نعرف أننا داخل اللعبة
-    local survivedLabel = PlayerGui:FindFirstChild("Survived", true)
-    if survivedLabel and survivedLabel:IsA("TextLabel") and survivedLabel.Visible then
-        return true
-    end
-    
-    -- إذا لم نجد Survived، نعتبر أنفسنا في اللعبة طالما الشخصية موجودة
-    return true
-end
-
--- === 4. تطبيق الهيت بوكس ===
+-- === 4. تطبيق الهيت بوكس (مع استثناء aret) ===
 local function applyHitbox(plr)
     if plr == LocalPlayer then return end
-    if plr.Name:sub(1, #PREFIX):lower() == PREFIX:lower() then return end
+    -- التحقق الدقيق من الاسم
+    if isPrefixExcluded(plr.Name) then 
+        print("[MM2] تم استثناء اللاعب: " .. plr.Name .. " (يبدأ بـ aret)")
+        return 
+    end
+    
     local char = plr.Character
     if not char then return end
     local hrp = char:FindFirstChild("HumanoidRootPart")
@@ -91,7 +80,7 @@ local function resetHitbox(plr)
     end
 end
 
--- === 5. إعادة تعيين الشخصية ===
+-- === 5. إعادة التعيين ===
 local function forceReset()
     print("[MM2] إعادة تعيين (Reset)...")
     local char = LocalPlayer.Character
@@ -107,40 +96,45 @@ task.spawn(function()
         task.wait(0.2)
         
         local amIMurderer = checkIfMurderer()
-        currentCoins = getCoins()
         
-        -- تفعيل القاتل
         if amIMurderer and not isMurderer then
             isMurderer = true
             print("[MM2] أنت القاتل! تفعيل الهيت بوكس...")
             for _, plr in ipairs(Players:GetPlayers()) do
                 if plr ~= LocalPlayer then applyHitbox(plr) end
             end
-        -- الحفاظ على الهيت بوكس
         elseif isMurderer and amIMurderer then
             for _, plr in ipairs(Players:GetPlayers()) do
-                if plr ~= LocalPlayer and not (plr.Name:sub(1, #PREFIX):lower() == PREFIX:lower()) then
+                -- نستخدم دالة isPrefixExcluded هنا أيضاً
+                if plr ~= LocalPlayer and not isPrefixExcluded(plr.Name) then
                     if not expandedPlayers[plr] then applyHitbox(plr) end
                 end
             end
-        -- إذا انتهى دور القاتل
         elseif isMurderer and not amIMurderer then
             isMurderer = false
+            print("[MM2] انتهى دور القاتل. إزالة الهيت بوكس.")
             for plr in pairs(expandedPlayers) do resetHitbox(plr) end
             expandedPlayers = {}
         end
         
-        -- التحقق من الحقيبة وإعادة التعيين
-        if not isMurderer and currentCoins >= COIN_LIMIT then
-            print("[MM2] تم جمع " .. currentCoins .. " عملة! إعادة تعيين...")
-            forceReset()
+        -- العملات
+        if not isMurderer then
+            local newCoins = getCoins()
+            if newCoins > 0 then
+                currentCoins = newCoins
+            end
+            
+            if currentCoins >= COIN_LIMIT then
+                forceReset()
+                currentCoins = 0
+            end
         end
     end
 end)
 
 -- === 7. الواجهة ===
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "MM2_RealAuto"
+ScreenGui.Name = "MM2_Auto"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = PlayerGui
 
@@ -160,7 +154,7 @@ corner.Parent = Frame
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, 0, 0, 30)
 title.BackgroundTransparency = 1
-title.Text = "🔪 MM2 Auto (Real)"
+title.Text = "🔪 MM2 Auto (Prefix Fixed)"
 title.TextColor3 = Color3.fromRGB(255, 255, 255)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 14
@@ -205,7 +199,7 @@ task.spawn(function()
         if isMurderer then
             roleLabel.Text = "الدور: Murderer"
             roleLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
-            statusLabel.Text = "قاتل (Hitbox مفعل)"
+            statusLabel.Text = "قاتل (Hitbox 999 مفعل)"
             statusLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
         else
             roleLabel.Text = "الدور: Innocent / Sheriff"
@@ -216,4 +210,4 @@ task.spawn(function()
     end
 end)
 
-print("[MM2] جاهز! (بناءً على البيانات الحقيقية من الكونسول)")
+print("[MM2] جاهز! (تم إصلاح استثناء aret)")
